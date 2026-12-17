@@ -58,6 +58,13 @@ trap cleanup EXIT
 strip_signatures()
 {
     sed -ie2e -E -e 's/"sig": ".+"/"sig": "XXX"/' $1
+    # Snapshot and timestamp entries carry the length and hash of files that
+    # include signatures, so they differ on every run too
+    case "$1" in
+        *snapshot.json|*/timestamp.json)
+            sed -ie2e -E -e 's/"sha256": "[0-9a-f]+"/"sha256": "XXX"/' -e 's/"length": [0-9]+/"length": 0/' $1
+            ;;
+    esac
     # Remove backup file
     rm "$1e2e"
 }

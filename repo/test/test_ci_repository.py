@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import subprocess
@@ -79,6 +80,30 @@ class TestCIRepository(unittest.TestCase):
     #     repo = CIRepository("test/test_repo1")
     #     ver = repo.bump_expiring("timestamp")
     #     self.assertEqual(ver, 2)
+
+    def test_meta_hashes(self):
+        good_meta = "test/test_repo3/good/metadata"
+        with TemporaryDirectory("_tuf_on_ci") as temp_dir:
+            shutil.copytree(good_meta, temp_dir, dirs_exist_ok=True)
+            repo = CIRepository(temp_dir, good_meta)
+
+            def expected(role: str) -> tuple[int, dict[str, str]]:
+                with open(os.path.join(temp_dir, f"{role}.json"), "rb") as f:
+                    data = f.read()
+                return len(data), {"sha256": hashlib.sha256(data).hexdigest()}
+
+            infos = repo.targets_infos
+            self.assertEqual(
+                set(infos), {"targets.json", "myrole.json", "oldrole.json"}
+            )
+            for name, meta in infos.items():
+                role = name[: -len(".json")]
+                self.assertEqual((meta.length, meta.hashes), expected(role))
+                self.assertEqual(meta.version, repo.targets(role).version)
+
+            meta = repo.snapshot_info
+            self.assertEqual((meta.length, meta.hashes), expected("snapshot"))
+            self.assertEqual(meta.version, repo.snapshot().version)
 
     def test_target_loading(self):
         repo_path = "test/test_repo3"

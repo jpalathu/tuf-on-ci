@@ -10,6 +10,10 @@
   "expires": "2021-02-07T01:02:03Z",
   "meta": {
    "snapshot.json": {
+    "hashes": {
+     "sha256": "XXX"
+    },
+    "length": 0,
     "version": 3
    }
   },

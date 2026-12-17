@@ -10,6 +10,10 @@
   "expires": "2021-02-24T01:02:03Z",
   "meta": {
    "targets.json": {
+    "hashes": {
+     "sha256": "XXX"
+    },
+    "length": 0,
     "version": 1
    }
   },

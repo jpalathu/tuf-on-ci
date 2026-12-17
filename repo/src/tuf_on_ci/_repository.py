@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -308,11 +309,11 @@ class CIRepository(Repository):
         targets_files: dict[str, MetaFile] = {}
 
         targets = self.targets()
-        targets_files["targets.json"] = MetaFile(targets.version)
+        targets_files["targets.json"] = self._metafile("targets", targets.version)
         if targets.delegations and targets.delegations.roles:
             for role in targets.delegations.roles.values():
                 version = self.targets(role.name).version
-                targets_files[f"{role.name}.json"] = MetaFile(version)
+                targets_files[f"{role.name}.json"] = self._metafile(role.name, version)
 
         return targets_files
 
@@ -322,7 +323,20 @@ class CIRepository(Repository):
 
         Called by timestamp() when it needs current snapshot version
         """
-        return MetaFile(self.snapshot().version)
+        return self._metafile("snapshot", self.snapshot().version)
+
+    def _metafile(self, role: str, version: int) -> MetaFile:
+        """Return a MetaFile with the length and SHA-256 of the role's file
+
+        Without them, snapshot and timestamp commit to version numbers only, not
+        to the files' contents. The build copies these files byte for byte, so
+        the published files match.
+        """
+        with open(self._get_filename(role), "rb") as f:
+            data = f.read()
+        return MetaFile(
+            version, len(data), {"sha256": hashlib.sha256(data).hexdigest()}
+        )
 
     def open_prev(self, role: str) -> Metadata | None:
         """Return known good metadata for role (if it exists)"""
