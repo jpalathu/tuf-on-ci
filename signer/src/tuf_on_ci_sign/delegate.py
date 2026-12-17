@@ -11,6 +11,7 @@ import re
 from copy import deepcopy
 
 import click
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from securesystemslib.signer import (
     KEY_FOR_TYPE_AND_SCHEME,
     AWSSigner,
@@ -274,9 +275,10 @@ def _collect_online_key(user_config: User) -> Key:
         click.echo(" 2. Google Cloud KMS")
         click.echo(" 3. Azure Key Vault")
         click.echo(" 4. AWS KMS")
+        click.echo(" 5. Key file (for testing)")
         choice = click.prompt(
             bold("Please select online key type"),
-            type=click.IntRange(0, 4),
+            type=click.IntRange(0, 5),
             default=1,
             show_default=True,
         )
@@ -312,6 +314,8 @@ def _collect_online_key(user_config: User) -> Key:
                 return key
             except Exception as e:
                 raise click.ClickException(f"Failed to read AWS KMS key: {e}") from e
+        if choice == 5:
+            return _key_file_import()
         if choice == 0:
             # This could be generic support, but for now it's a hidden test key.
             # key value 1d9a024348e413892aeeb8cc8449309c152f48177200ee61a02ae56f450c6480
@@ -324,6 +328,24 @@ def _collect_online_key(user_config: User) -> Key:
                 {"public": pub_key},
                 {TAG_ONLINE_URI: uri},
             )
+
+
+def _key_file_import() -> Key:
+    path = _collect_string("Enter path to the online key's PEM private key file")
+    name = click.prompt(
+        bold("Enter the key file name the online signing workflow uses"),
+        default="online.key",
+    )
+    try:
+        with open(path, "rb") as f:
+            private_key = load_pem_private_key(f.read(), password=None)
+        key = SSlibKey.from_crypto(private_key.public_key())
+    except Exception as e:
+        raise click.ClickException(f"Failed to read key file: {e}") from e
+    # The URI holds only the file name. The online signing workflow writes the
+    # private key to that name under CRYPTO_SIGNER_PATH_PREFIX.
+    set_key_field(key, "online-uri", f"file2:{name}")
+    return key
 
 
 def _collect_string(prompt: str) -> str:

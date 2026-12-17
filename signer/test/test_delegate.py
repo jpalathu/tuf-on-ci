@@ -1,12 +1,22 @@
 """Tests for tuf_on_ci_sign.delegate interactive rotation input."""
 
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import click
 from click.testing import CliRunner
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    NoEncryption,
+    PrivateFormat,
+)
+from securesystemslib.signer import SSlibKey
 
 from tuf_on_ci_sign._signer_repository import OfflineConfig
-from tuf_on_ci_sign.delegate import _get_offline_input
+from tuf_on_ci_sign.delegate import _collect_online_key, _get_offline_input
 
 
 class TestOfflineRotateInput(unittest.TestCase):
@@ -64,6 +74,54 @@ class TestOfflineRotateInput(unittest.TestCase):
         self.assertEqual(res.exit_code, 0, res.output)
         self.assertIn("@invited does not have a key to rotate", res.output)
         self.assertEqual(box["rotate"], ["@alice"])
+
+
+class TestOnlineKeyFile(unittest.TestCase):
+    def setUp(self):
+        self.private_key = ec.generate_private_key(ec.SECP256R1())
+        fd, self.path = tempfile.mkstemp(suffix=".pem")
+        with os.fdopen(fd, "wb") as f:
+            f.write(
+                self.private_key.private_bytes(
+                    Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+                )
+            )
+        self.addCleanup(os.remove, self.path)
+
+    def _invoke(self, user_input: str):
+        result_box: dict[str, object] = {}
+
+        @click.command()
+        def cmd():
+            result_box["key"] = _collect_online_key(mock.Mock())
+
+        res = CliRunner().invoke(cmd, input=user_input)
+        return res, result_box
+
+    def test_key_file_default_name(self):
+        res, box = self._invoke(f"5\n{self.path}\n\n")
+        self.assertEqual(res.exit_code, 0, res.output)
+        key = box["key"]
+        expected = SSlibKey.from_crypto(self.private_key.public_key())
+        self.assertEqual(key.keytype, "ecdsa")
+        self.assertEqual(key.scheme, "ecdsa-sha2-nistp256")
+        self.assertEqual(key.keyval, expected.keyval)
+        self.assertEqual(
+            key.unrecognized_fields["x-tuf-on-ci-online-uri"], "file2:online.key"
+        )
+
+    def test_key_file_custom_name(self):
+        res, box = self._invoke(f"5\n{self.path}\nci-online.key\n")
+        self.assertEqual(res.exit_code, 0, res.output)
+        self.assertEqual(
+            box["key"].unrecognized_fields["x-tuf-on-ci-online-uri"],
+            "file2:ci-online.key",
+        )
+
+    def test_key_file_unreadable(self):
+        res, _ = self._invoke("5\n/nonexistent/online.pem\n\n")
+        self.assertNotEqual(res.exit_code, 0)
+        self.assertIn("Failed to read key file", res.output)
 
 
 if __name__ == "__main__":
