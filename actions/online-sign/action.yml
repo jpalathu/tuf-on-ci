@@ -1,5 +1,5 @@
 name: "Online sign"
-description: "Creates a snapshot and timestamp if needed, moves publish branch if needed"
+description: "Creates a snapshot and timestamp if needed and opens a pull request for them; publishes once nothing is left to sign"
 
 inputs:
   token:
@@ -83,7 +83,7 @@ runs:
 
     - id: online-sign
       run: |
-        tuf-on-ci-online-sign --push
+        tuf-on-ci-online-sign
 
         # did we actually create a snapshot/timestamp commit?
         if [[ $GITHUB_SHA == $(git rev-parse HEAD) ]]; then
@@ -96,8 +96,48 @@ runs:
         fi
       shell: bash
 
+    # Rulesets that require pull requests block pushing the new snapshot and timestamp
+    # straight to the branch, so they go to the online-sign branch and a pull request.
+    # Publishing waits for the run after that pull request merges, which has nothing to
+    # sign. Each new signature replaces the branch, so one pull request stays open.
+    - id: push-online-sign-branch
+      if: env.ONLINE_SIGNED == 'true'
+      run: git push --force origin HEAD:refs/heads/online-sign
+      shell: bash
+
+    - id: open-online-sign-pr
+      if: env.ONLINE_SIGNED == 'true'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        github-token: ${{ inputs.token }}
+        script: |
+          const base = process.env.GITHUB_REF_NAME
+          const prs = await github.rest.pulls.list({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            head: `${context.repo.owner}:online-sign`,
+            base: base,
+            state: 'open',
+          })
+          let pr
+          if (prs.data.length > 0) {
+            pr = prs.data[0]
+            console.log(`Updated pull request #${pr.number}`)
+          } else {
+            pr = (await github.rest.pulls.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: 'Online sign: new snapshot and timestamp',
+              body: 'TUF-on-CI signed a new snapshot and timestamp with the online key. Merge this before the current timestamp expires; the merge publishes the repository.',
+              head: 'online-sign',
+              base: base,
+            })).data
+            console.log(`Created pull request #${pr.number}`)
+          }
+          await core.summary.addHeading(`Online signing finished: merge #${pr.number} to publish`).write()
+
     - id: move-publish-branch
-      if: github.event_name != 'schedule' || env.ONLINE_SIGNED == 'true'
+      if: github.event_name != 'schedule' && env.ONLINE_SIGNED == 'false'
       run: |
         git show --oneline --no-patch HEAD
         git push origin HEAD:publish
@@ -106,7 +146,7 @@ runs:
       shell: bash
 
     - id: dispatch-publish-workflow
-      if: github.event_name != 'schedule' || env.ONLINE_SIGNED == 'true'
+      if: github.event_name != 'schedule' && env.ONLINE_SIGNED == 'false'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
         REV: ${{ steps.move-publish-branch.outputs.rev }}
